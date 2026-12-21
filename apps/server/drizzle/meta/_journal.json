@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1797862378885,
+      "tag": "0000_organic_bloodaxe",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797862500000,
+      "tag": "0001_rls_and_private_auth",
+      "breakpoints": true
+    }
+  ]
+}
