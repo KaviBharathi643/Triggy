@@ -1,7 +1,7 @@
 # Commerce & Auth REST API Specification
 
 Base URL: `http://localhost:4000` (configurable via `NEXT_PUBLIC_API_URL` / `PORT`).
-All authenticated routes require `Authorization: Bearer <token>`.
+All authenticated routes require `Authorization: Bearer <token>` issued by `apps/server`'s unified JWT auth layer (the exact same token accepted by `/mcp`).
 
 ## 1. Health & Evaluation Contract
 
@@ -9,7 +9,7 @@ All authenticated routes require `Authorization: Bearer <token>`.
 Returns `{ "status": "ok", "database": "connected", "restaurants": 120, "dishes": 3000 }`.
 
 ### `POST /api/eval/token` (Automated Evaluation Contract)
-Creates a fresh isolated user account preserving the submitted profile and returns a Bearer token valid for both REST and `/mcp`.
+Creates a fresh isolated user account preserving the submitted profile and returns a unified Bearer JWT valid for both REST and `/mcp`.
 
 **Request**
 ```json
@@ -21,7 +21,7 @@ Creates a fresh isolated user account preserving the submitted profile and retur
 }
 ```
 - `budget` is optional.
-- Automatically provisions a default delivery address at the city's centroid `(lat, lng)`.
+- Automatically provisions a default delivery address at the city's dataset centroid `(lat, lng)`.
 
 **Response (`201 Created`)**
 ```json
@@ -56,7 +56,7 @@ Sets the active delivery address for ETA and ordering.
 Query params: `city`, `cuisine`, `query`, `min_rating`, `price_band`, `is_open`, `max_eta_minutes`, `max_price`, `min_spice`, `max_spice`.
 
 ### `GET /api/restaurants/:id/menu` (Auth)
-Returns restaurant metadata (with `description` treated as untrusted text) and filtered dishes compatible with the authenticated user's `diet` and `allergens`, each annotated with computed `eta_minutes`. Also returns `filtered_out_summary` counts (never leaking unsafe dishes into selectable items unless read-only metadata is needed, and strictly preventing unsafe additions).
+Returns restaurant metadata (with `description` marked untrusted) and filtered dishes compatible with the authenticated user's `diet` (using `jain_friendly` for `jain`) and `allergens`, each annotated with computed `eta_minutes` using configurable `ETA_AVG_SPEED_KMH` and `ETA_HANDOFF_BUFFER_MINUTES`. Also returns `excluded_counts` metadata.
 
 ## 4. Cart & Order Lifecycle
 
@@ -75,20 +75,21 @@ Clears the user's cart.
 
 ### `POST /api/orders/preview` (Auth)
 Body: `{ address_id?: string }`.
-Returns `{ confirmation_id, expires_at, restaurant, items, subtotal, delivery_fee, tax, total, eta_minutes, requires_high_value_confirm }`.
+Generates a cryptographically random `confirmation_id` (storing only `SHA-256(confirmation_id)` in `order_previews` bound to user, cart snapshot hash, address, total, and 5-minute expiry).
+Returns `{ confirmation_id, expires_at, delivery_address, restaurant, items, subtotal, delivery_fee, tax, total, eta_minutes, requires_high_value_confirm }`.
 
 ### `POST /api/orders` (Auth)
 Body: `{ confirmation_id, user_confirmed: true, high_value_confirmed?: boolean }`.
-- Validates `confirmation_id` ownership, expiry, single-use status, cart snapshot hash match, `is_open`, and `total > 2000 => high_value_confirmed === true`.
+- Verifies `SHA-256(confirmation_id)` ownership, expiry, single-use status (`used_at IS NULL`), `cart_snapshot_hash` match, `is_open`, and `total > 2000 => high_value_confirmed === true`.
 
 ### `GET /api/orders` (Auth) & `GET /api/orders/:id` (Auth)
-Returns orders belonging strictly to `req.user.id`, refreshing lifecycle status based on elapsed time.
+Returns orders belonging strictly to `req.user.id` (enforced by query + PostgreSQL RLS), refreshing lifecycle status based on elapsed time.
 
 ### `POST /api/orders/:id/cancel` (Auth)
 Cancels order if `status` is `PLACED` or `ACCEPTED`.
 
 ### `POST /api/orders/:id/advance` (Auth, simulation helper)
-Advances an order one lifecycle step for deterministic testing/demo (`PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED`).
+Advances an order one lifecycle step for deterministic testing (`PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED`).
 
 ## 5. Standard Error Contract
 

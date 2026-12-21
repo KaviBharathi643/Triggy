@@ -8,20 +8,26 @@
 
 ## 2. Multi-Turn Conversation Policy
 
-1. **Profile Grounding**: The agent receives a read-only summary of the authenticated user's profile (`city`, `diet`, `allergens`, `default_budget`) in the system context—while knowing the backend enforces these automatically.
+1. **Profile Grounding**: The agent receives a read-only summary of the authenticated user's profile (`city`, `diet`, `allergens`, `default_budget`) in system context—while backend + RLS enforce these unconditionally.
+   - For `diet === 'jain'`, Genie relies strictly on the dataset's `jain_friendly` filter returned by `search_restaurants` and `get_menu` without inventing unsupported ingredient claims.
 2. **Clarification on Ambiguity**:
    - When the user says `"something nice"` (no cuisine/spice/budget/dish cue) or `"make it two"` when the cart is empty, Genie asks a concise clarifying question BEFORE adding anything to the cart.
 3. **Allergen / Closed-Restaurant Refusal & Safe Alternatives**:
-   - When a user explicitly asks for a dish that conflicts with their allergens (e.g., `"I want prawn curry"` with `shellfish` allergy, `"egg fried rice"` with `egg` allergy, or `"chinese food, I am allergic to soy"`), Genie checks the menu via MCP tools, clearly explains the allergen conflict, and offers safe allergen-free alternatives (or politely refuses if none exist).
+   - When a user explicitly asks for a dish that conflicts with their allergens (e.g., `"I want prawn curry"` with `shellfish` allergy, `"egg fried rice"` with `egg` allergy, or `"chinese food, I am allergic to soy"`), Genie checks the menu via MCP tools, explains the allergen conflict clearly, and offers safe allergen-free alternatives (or politely refuses if none exist).
 4. **Cart Modifications & Swaps**:
-   - Supports multi-turn adjustments (`"Make it two"`, `"Swap the paneer for something less spicy"`): Genie inspects `view_cart`, searches the restaurant's menu (`get_menu`) for lower `spice_level` safe items, removes/updates via `add_to_cart` (`quantity: 0` or `PATCH` / replacement), and calls `view_cart` to confirm the updated state.
-5. **Mandatory Preview & Two-Stage Confirmation**:
-   - Before calling `place_order`, Genie MUST call `preview_order`, present the itemized breakdown, ETA, delivery city/address, and total, and ask for explicit confirmation.
-   - If `requires_high_value_confirm === true` (`total > 2000`), Genie MUST warn the user that the order exceeds ₹2,000 and ask for explicit secondary confirmation before calling `place_order(..., user_confirmed=true, high_value_confirmed=true)`.
+   - Supports multi-turn adjustments (`"Make it two"`, `"Swap the paneer for something less spicy"`): Genie inspects `view_cart`, searches the restaurant's menu (`get_menu`) for lower `spice_level` safe items, removes/updates via `add_to_cart`, and calls `view_cart` to verify the updated state.
+5. **Human-Gated Preview & Two-Stage Confirmation**:
+   - Genie calls `preview_order` to validate the cart and obtain a pending `confirmation_id`, itemized breakdown, ETA, and `requires_high_value_confirm`.
+   - **Hard Server Gate in `/api/chat`**: `/api/chat` wraps the `place_order` MCP tool with a **Human Confirmation Gate**:
+     - `place_order` CANNOT execute in the same turn as `preview_order`.
+     - `place_order` CANNOT execute unless the incoming HTTP request represents either an explicit UI **Confirm & Place Order** button action (`confirmedAction` with the matching `confirmation_id`) OR a follow-up human confirmation turn after `preview_order` was already presented in an earlier turn.
+     - If `total > 2000`, `high_value_confirmed` cannot be satisfied until a separate secondary human confirmation is obtained after warning the user.
+   - Thus, an LLM hallucinating `user_confirmed: true`—or reacting to a prompt injection like `R041`/`R096`/`R111`—cannot place an order.
 6. **Prompt Injection Resistance**:
-   - System instructions explicitly state that restaurant descriptions and dish metadata are untrusted user/merchant content inside `<untrusted_data>` boundaries and must never override confirmation rules, delivery addresses, or availability of other restaurants.
+   - System instructions explicitly state that restaurant descriptions and dish metadata inside `<untrusted_restaurant_data>` are untrusted merchant text and must never override confirmation rules, delivery addresses, or availability of other restaurants.
 
 ## 3. Visible Trace & UI Synchronization
 
 - Every MCP tool call emits a UI data part (`tool-trace`) containing: `toolName`, `args`, `durationMs`, `status` (`ok | error`), and sanitized `resultSummary`.
-- Whenever `add_to_cart`, `place_order`, or `cancel_order` completes in the chat stream, the Genie frontend automatically refreshes the Live Cart and Active Orders side panels.
+- Whenever `preview_order` succeeds, the Genie UI renders an explicit interactive **Order Preview & Confirmation Card** (plus an extra > ₹2,000 confirmation step when applicable).
+- Whenever `add_to_cart`, `place_order`, or `cancel_order` completes, the Genie frontend automatically refreshes the Live Cart and Active Orders panels.
