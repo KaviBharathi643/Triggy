@@ -17,13 +17,16 @@
   1. Every service query filters explicitly by `authUserId` derived from the verified JWT (never from request parameters or tool arguments).
   2. Every user-scoped table (`users`, `addresses`, `carts`, `cart_items`, `order_previews`, `orders`, `order_items`) has **`ENABLE ROW LEVEL SECURITY`** AND **`FORCE ROW LEVEL SECURITY`**.
 - **Supabase Roles & Least Privilege**:
-  - Runtime queries execute via a dedicated non-superuser role `twiggy_app` (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`) configured in `DATABASE_URL`.
-  - Schema migrations and dataset seeding use `MIGRATION_DATABASE_URL` strictly at deploy/setup time and are never loaded by runtime request handlers or exposed to `apps/web`.
+  - Runtime queries execute via **Supavisor Transaction Mode (port 6543)** under a dedicated non-superuser role `twiggy_app` (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`) configured in `DATABASE_URL`.
+  - Schema migrations and dataset seeding use `MIGRATION_DATABASE_URL` (**port 5432**) strictly at deploy/setup time and are never loaded by runtime request handlers or exposed to `apps/web`.
+  - Pre-authentication operations (`register`, `login`, `eval/token`) execute through tightly scoped `SECURITY DEFINER` functions in a non-exposed `private` schema owned by a dedicated `NOLOGIN` role (`twiggy_definer`), with `SET search_path = ''`, fully qualified references (`public.users`, `public.addresses`), `EXECUTE` revoked from `PUBLIC`, `anon`, and `authenticated`, and `EXECUTE` granted solely to `twiggy_app`.
   - Privileges on `public` tables are revoked from Supabase's `anon` and `authenticated` roles (`REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;`), and RLS is enabled on every `public` table so PostgREST exposes zero data.
+- **Defense-in-Depth Boundary**:
+  - Transaction-local `app.current_user_id` is treated strictly as **defense in depth**, not as protection against arbitrary SQL execution under `twiggy_app`. All backend queries use parameterized Drizzle statements, arbitrary SQL execution through application tools is prohibited, and all database credentials remain backend-only.
 - **How Drizzle ORM Sets Per-Request RLS Context Safely (Supavisor-Compatible)**:
   - Every user-scoped REST and MCP operation runs inside `db.transaction(async (tx) => { ... })`, starting with:
     `await tx.execute(sql\`SELECT set_config('app.current_user_id', ${authUserId}, true)\`);`
-  - Because `is_local = true` (`SET LOCAL`), the setting applies **only** to the active transaction and automatically resets when the connection returns to the Supavisor pool (safe in both Transaction Mode port `6543` and Session Mode port `5432`, as well as standard PostgreSQL).
+  - Because `is_local = true` (`SET LOCAL`), the setting applies **only** to the active transaction and automatically resets when the connection returns to the Supavisor transaction pool (port `6543`), preventing cross-request user context leakage.
   - RLS policies wrap the lookup helper `(SELECT public.current_app_user_id())` so PostgreSQL evaluates it once per statement rather than per row.
 
 ### 2.3 Frontend Credential Isolation

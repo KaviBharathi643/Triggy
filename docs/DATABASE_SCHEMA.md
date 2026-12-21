@@ -5,8 +5,9 @@
 - **Dialect**: Standard PostgreSQL 15+ (targeted at **Supabase PostgreSQL** 17, portable to any standard PostgreSQL instance).
 - **ORM**: Drizzle ORM (`drizzle-orm/node-postgres` + `pg.Pool`).
 - **Database Roles**:
-  - `MIGRATION_DATABASE_URL` (schema owner / `postgres` role): Used **only** during `drizzle-kit migrate` and `seed.ts` to create tables, indexes, RLS policies, and seed `restaurants` / `dishes`.
-  - `DATABASE_URL` (application role `twiggy_app` with `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`): Used by `apps/server` at runtime. Because `twiggy_app` cannot bypass RLS, PostgreSQL enforces row isolation even if an application query omits a `WHERE` clause.
+  - `MIGRATION_DATABASE_URL` (**Direct/Session port 5432**, schema owner / `postgres` role): Used **only** during `drizzle-kit migrate` and `seed.ts` to create tables, indexes, roles, `private` schema functions, RLS policies, and seed `restaurants` / `dishes`.
+  - `DATABASE_URL` (**Supavisor Transaction Mode port 6543**, application role `twiggy_app` with `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`): Used by `apps/server` at runtime. Because `twiggy_app` cannot bypass RLS, PostgreSQL enforces row isolation even if an application query omits a `WHERE` clause.
+  - `twiggy_definer` (`NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE`): Dedicated non-login owner of the `private` schema and pre-auth `SECURITY DEFINER` functions, granted minimal `SELECT, INSERT` on `public.users` and `public.addresses` plus explicit owner policies (never `BYPASSRLS` or `service_role`).
 - **Supabase Data API Protection**:
   - `REVOKE ALL ON SCHEMA public FROM PUBLIC;`
   - `REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;`
@@ -206,7 +207,11 @@ CREATE POLICY order_items_owner ON public.order_items
   );
 ```
 
-*Note*: Unauthenticated public routes (`POST /api/auth/register`, `POST /api/auth/login`, `POST /api/eval/token`) authenticate/create users through dedicated minimal-privilege `SECURITY DEFINER` SQL functions (or a tightly scoped auth connection) that validate credentials/insert the new user and immediately bind `app.current_user_id` inside the transaction before inserting the default address. Zero `SECURITY DEFINER` functions are exposed to `anon` or `authenticated`.
+*Pre-Authentication Schema (`private`)*: Unauthenticated routes (`POST /api/auth/register`, `POST /api/auth/login`, `POST /api/eval/token`) invoke tightly scoped `SECURITY DEFINER` functions in a non-exposed `private` schema owned by `twiggy_definer` (`NOLOGIN`) with `SET search_path = ''`, fully qualified table references (`public.users`, `public.addresses`), `EXECUTE` revoked from `PUBLIC`, `anon`, and `authenticated`, and `EXECUTE` granted solely to `twiggy_app`:
+- `private.register_user(p_email, p_password_hash, p_name, p_diet, p_allergens, p_city, p_default_budget, p_is_eval, p_addr_label, p_addr_line1, p_lat, p_lng)`
+- `private.get_user_for_login(p_email)`
+
+Transaction-local `app.current_user_id` is treated strictly as **defense in depth**, paired with parameterized Drizzle queries and zero arbitrary SQL execution under `twiggy_app`.
 
 ## 5. Indexes
 - `restaurants(city)`, `restaurants(cuisine)`, `restaurants(is_open)`

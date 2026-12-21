@@ -68,16 +68,24 @@ flowchart LR
 
 ## 3. Supabase PostgreSQL + Drizzle ORM Integration
 
-- **Role Separation**:
-  - **Runtime (`DATABASE_URL`)**: Connects as a dedicated non-superuser role `twiggy_app` (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`). Because `twiggy_app` does not bypass RLS and all user-scoped tables have `ENABLE ROW LEVEL SECURITY` + `FORCE ROW LEVEL SECURITY`, every query must run inside a transaction where `SET LOCAL` / `set_config('app.current_user_id', userId, true)` is executed first.
-  - **Migrations & Seeding (`MIGRATION_DATABASE_URL`)**: Used solely by CLI migration/seed scripts (`drizzle-kit` / `seed.ts`) using the owner/migration role. Never referenced by `apps/server` runtime or `apps/web`.
+- **Role & Connection Separation**:
+  - **Runtime (`DATABASE_URL`)**: Connects via **Supavisor Transaction Mode (port 6543)** as a dedicated non-superuser role `twiggy_app` (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`). Because `twiggy_app` does not bypass RLS and all user-scoped tables have `ENABLE ROW LEVEL SECURITY` + `FORCE ROW LEVEL SECURITY`, every query must run inside a transaction where `set_config('app.current_user_id', userId, true)` is executed first.
+  - **Migrations & Seeding (`MIGRATION_DATABASE_URL`)**: Connects via **Direct / Session Mode (port 5432)** using the privileged schema-owner role solely during `drizzle-kit` migrations and `seed.ts`. Never referenced by `apps/server` runtime or `apps/web`.
+  - **Pre-Authentication Operations**: Unauthenticated auth flows (`register`, `login`, `eval/token`) invoke tightly scoped `SECURITY DEFINER` functions in a non-exposed `private` schema owned by a dedicated `NOLOGIN` role (`twiggy_definer`), with `SET search_path = ''`, fully qualified object names, `EXECUTE` revoked from `PUBLIC`/`anon`/`authenticated`, and `EXECUTE` granted strictly to `twiggy_app`.
+  - **Defense-in-Depth Boundary**: Transaction-local `app.current_user_id` is treated strictly as **defense in depth**, not as protection against arbitrary SQL execution under `twiggy_app`. Application code uses parameterized Drizzle queries exclusively, prohibits arbitrary SQL execution in any tool/endpoint, and keeps all DB credentials backend-only.
   - **Supabase Data API Lockdown**: All tables in `public` have privileges revoked from `anon` and `authenticated` (`REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;`), and RLS is enabled on every `public` table so PostgREST exposes nothing even if enabled.
-- **Connection Pooling (Supavisor Compatibility)**:
-  - Works seamlessly with Supabase Supavisor **Session Mode (port 5432)** and **Transaction Mode (port 6543)** as well as standard direct PostgreSQL.
-  - Because `set_config('app.current_user_id', userId, true)` is transaction-local (`is_local = true`), user context never leaks across pooled connections in transaction mode.
-  - Prepared statement naming conflicts in transaction mode are avoided by using `node-postgres` unnamed parameterized queries (Drizzle's default with `pg.Pool`) and avoiding named `PREPARE` statements.
+- **Supavisor Transaction Pooling Behavior (`port 6543`)**:
+  - Because `set_config('app.current_user_id', userId, true)` is transaction-local (`is_local = true`), user context resets automatically on `COMMIT`/`ROLLBACK` and never leaks between pooled requests (verified by dedicated multi-user pooling isolation tests).
+  - Prepared statement naming conflicts in transaction mode are avoided by using `node-postgres` unnamed parameterized queries (Drizzle's default with `pg.Pool`, avoiding named `PREPARE` statements).
 
-## 4. Delivery ETA Simulator Assumptions & Formula
+## 4. Pricing & Delivery ETA Simulator Assumptions
+
+### 4.1 Configurable Pricing Defaults
+- `DELIVERY_FEE_INR` (default: `0`)
+- `TAX_RATE_PERCENT` (default: `0`)
+- By default, `delivery_fee = ₹0`, `tax = ₹0`, and payable `total = sum(dish.price × quantity)`. Fee and tax remain configurable for future pricing rules, and `max_total` evaluation constraints apply to the complete payable `total`.
+
+### 4.2 Delivery ETA Simulator Formula
 
 As specified in `dataset/twiggy_genie_v1/README.md`:
 > Delivery ETA = `prep_minutes` + travel time from the restaurant's `lat`/`lng` to the user's address.

@@ -3,7 +3,7 @@
 ## 1. Runtime & Model
 
 - **Framework**: Vercel AI SDK (`ai` + `@ai-sdk/google` + `@ai-sdk/mcp`) inside Next.js `/api/chat`.
-- **LLM**: Google Gemini (`gemini-2.5-flash` default, configurable via `GEMINI_MODEL`).
+- **LLM**: Google Gemini (`gemini-3.8-flash` default, configurable via `GEMINI_MODEL`; actual model identifier and token usage are recorded for every turn and evaluation run).
 - **MCP Integration**: For each chat turn, `/api/chat` creates a Streamable HTTP MCP client pointing at Twiggy's `/mcp` server with the user's `Authorization: Bearer <token>`, fetches the 8 MCP tools dynamically, and wraps tool execution to emit structured **MCP Tool-Call Trace** metadata to the UI stream alongside assistant text.
 
 ## 2. Multi-Turn Conversation Policy

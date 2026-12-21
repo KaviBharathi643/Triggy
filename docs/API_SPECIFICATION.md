@@ -75,6 +75,7 @@ Clears the user's cart.
 
 ### `POST /api/orders/preview` (Auth)
 Body: `{ address_id?: string }`.
+Computes `subtotal = sum(dish.price × quantity)`, configurable `delivery_fee` (default `₹0` via `DELIVERY_FEE_INR`), configurable `tax` (default `₹0` via `TAX_RATE_PERCENT`), and complete payable `total = subtotal + delivery_fee + tax` (against which `max_total` constraints are checked).
 Generates a cryptographically random `confirmation_id` (storing only `SHA-256(confirmation_id)` in `order_previews` bound to user, cart snapshot hash, address, total, and 5-minute expiry).
 Returns `{ confirmation_id, expires_at, delivery_address, restaurant, items, subtotal, delivery_fee, tax, total, eta_minutes, requires_high_value_confirm }`.
 

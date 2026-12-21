@@ -39,11 +39,13 @@ Twiggy Genie is an AI-powered food ordering platform that enables users to disco
 
 ## Local Environment Setup (Overview)
 
-No database or LLM credentials are committed to the repository. Local and deployed environments use `.env` files (documented in `.env.example` during Phase 2) with:
-- `DATABASE_URL` — Least-privilege application role (`twiggy_app`, `NOBYPASSRLS`) connection string (Supabase Supavisor session/transaction pooler or standard Postgres)
-- `MIGRATION_DATABASE_URL` — Privileged migration/seed connection string (server/CLI only, never exposed to runtime app or frontend)
+No database or LLM credentials are committed to the repository. Local and deployed environments use `.env` files (documented in [.env.example](.env.example)) with:
+- `DATABASE_URL` — Least-privilege application role (`twiggy_app`, `NOBYPASSRLS`) connection string via Supabase Supavisor **Transaction Mode (port 6543)** or standard Postgres
+- `MIGRATION_DATABASE_URL` — Privileged direct/session connection string (**port 5432**) used solely by Drizzle migrations and dataset seeding (server/CLI only, never exposed to runtime app or frontend)
 - `JWT_SECRET` — Symmetric signing key for unified REST + MCP Bearer JWTs
-- `GEMINI_API_KEY` — Google Gemini API key (server-side only in `apps/web`)
+- `GEMINI_API_KEY` — Google Gemini API key (server-side only in `apps/web` and eval runner)
+- `GEMINI_MODEL` — Configurable Gemini model identifier (default `gemini-3.8-flash`)
+- `DELIVERY_FEE_INR` / `TAX_RATE_PERCENT` — Configurable pricing defaults (`0` and `0` so total = sum of `price × quantity`)
 - `ETA_AVG_SPEED_KMH` / `ETA_HANDOFF_BUFFER_MINUTES` — Configurable ETA simulator parameters (defaults `22` km/h and `5` min)
 
 ## Dataset Grounding
